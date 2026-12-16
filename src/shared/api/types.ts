@@ -22,10 +22,24 @@ export type VideoCard = {
   last_ep_at?: number;
   new_at?: number;
   author?: Author;
+  /** Set on multi-source aggregate results: owning source for detail/playback routing. */
+  sourceId?: string;
+  sourceName?: string;
 };
 
 export type Pagination = { page: number; pages: number; size: number; total: number };
-export type Paged<T> = { items: T[]; pagination: Pagination };
+export type Paged<T> = { items: T[]; pagination: Pagination; sources?: AggregateSourceStatus[] };
+
+/** Per-source outcome of an aggregate read; failureKind drives dead-source cleanup. */
+export type AggregateSourceStatus = {
+  sourceId: string;
+  sourceName: string;
+  ok: boolean;
+  error?: string;
+  failureKind?: "dead" | "transient" | "unsupported" | null;
+};
+
+export type AggregateCategoryTarget = { sourceId: string; sourceName?: string; cate: string };
 
 export type Episode = { ep_num: number; title: string; duration: number; status: number };
 
@@ -157,6 +171,8 @@ export type Post = {
   published_at?: string | number;
   updated_at?: string | number;
   time?: string | number;
+  sourceId?: string;
+  sourceName?: string;
 };
 
 export type TopicCard = {
@@ -200,7 +216,7 @@ export type TagGroup = {
 export type HotTagItem = { name: string; slug: string };
 
 /** 运行时视频分类（`categories()` 的 items 元素）；`id` 会作为 `category` 的 `cate` 传入。 */
-export type SourceCategory = { id: string; name: string };
+export type SourceCategory = { id: string; name: string; targets?: AggregateCategoryTarget[] };
 
 /** 搜索页热门影片榜；plays 保留视频源返回的展示文本。 */
 export type HotSearchVideo = { video_id: number; title: string; plays: string };

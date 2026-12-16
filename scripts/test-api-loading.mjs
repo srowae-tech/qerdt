@@ -31,14 +31,14 @@ try {
 
   await page.goto(`${origin}tests/api-loading.html?page=home`);
   await page.waitForFunction(() => window.apiLoadingFixture.history.length === 1);
-  await complete("api_feed", "", "404");
+  await complete("api_aggregate_feed", "", "404");
   await visible(page.getByText("首页加载失败", { exact: true }));
   await visible(page.getByText(/服务器请求失败（HTTP 404）/));
   assert.equal(await page.locator(".spinner").count(), 0, "Failed home must stop spinning");
   assert(!await page.locator("body").innerText().then(s => s.includes("<html>")), "Hide gateway HTML from UI");
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await page.waitForFunction(() => window.apiLoadingFixture.history.length === 2);
-  await complete("api_feed", "", "empty");
+  await complete("api_aggregate_feed", "", "empty");
   await visible(page.getByText("暂无视频", { exact: true }));
   assert.equal(await page.locator(".spinner").count(), 0);
   report.passed.push("Home: 404 ends loading, readable error, explicit retry, empty result");

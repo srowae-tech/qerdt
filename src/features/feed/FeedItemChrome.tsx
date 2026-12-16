@@ -64,6 +64,8 @@ type Props = {
   curEp: number;
   duration: number;
   meta: FeedMeta;
+  /** Aggregate lists: owning source name badge. */
+  sourceName?: string;
   post?: Post;
   hevcUrl?: string;
   preferHevc?: boolean;
@@ -118,7 +120,7 @@ type Props = {
 
 const FeedItemChrome = memo(function FeedItemChrome({
   isActive, pageActive = true, isDesktop, fs, clean, controlsLocked, idle, rotated, mode, kind, title, index, effectiveLength, bottomInset,
-  curEp, duration, meta, post, desktopScrubbing = false,
+  curEp, duration, meta, sourceName, post, desktopScrubbing = false,
   landscapeVideo, capsuleOn, zoom, setZoom,
   liked, collected, likePending, collectPending, heartBurst, likeCount, collectCount,
   paused, onTogglePlay, waiting, err, scrubbing: isScrubbing, scrubPreview, scrub = null, barPct = null, barRef, playbackClock,
@@ -319,6 +321,7 @@ const FeedItemChrome = memo(function FeedItemChrome({
             </div>
 
             <p className="mt-1 text-[14px] leading-snug hg-ink-2 hg-ov-shadow clamp-2">{meta.title}</p>
+            {sourceName && <span className="mt-1 inline-block rounded-full bg-white/15 px-2 py-0.5 text-[11px] text-white/90 hg-ov-shadow">{sourceName}</span>}
 
             {meta.desc && <p className="mt-1 text-[12px] leading-relaxed hg-ink-4 clamp-1">{meta.desc}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
@@ -360,6 +363,7 @@ const FeedItemChrome = memo(function FeedItemChrome({
                   <div className="mobile-video-author truncate">@{meta.author}</div>
                 ))}
                 <p className="text-[15px] font-semibold leading-snug hg-ink-2 hg-ov-shadow-strong clamp-2">{meta.title}</p>
+                {sourceName && <span className="mt-1 inline-block rounded-full bg-white/15 px-2 py-0.5 text-[11px] text-white/90 hg-ov-shadow">{sourceName}</span>}
                 {kind === "video" && (capabilities.detail.episodes ? (
                   <div className="min-w-0">
                     <Button type="button" onClick={() => setPanel("episodes")}

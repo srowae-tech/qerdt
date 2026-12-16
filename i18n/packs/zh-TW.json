@@ -198,6 +198,8 @@
     "account.works": "作品",
     "account.youCanAdjustBlockedTagsIn": "{0}。你可以在內容偏好中調整遮蔽標籤{1}。",
     "account.yourRecordsAreSafeRetryTo": "記錄仍在，重試後繼續瀏覽。",
+    "aggregate.partialFailure": "部分影片來源載入失敗：{0}",
+    "aggregate.sourceRemoved": "影片來源「{0}」已失效，已自動移除",
     "agreement.agreeAndContinue": "簽署同意並繼續",
     "agreement.agreementText": "協議正文",
     "agreement.agreementVersion": "協議版本 {0}",

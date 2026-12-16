@@ -1,6 +1,7 @@
 //! 业务命令：全部委托给当前激活的视频源插件（QuickJS 沙箱）；未导入源时返回明确错误。
 
 pub(crate) mod account;
+pub(crate) mod aggregate;
 pub(crate) mod feed;
 pub(crate) mod interact;
 pub(crate) mod lines;

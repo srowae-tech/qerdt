@@ -45,9 +45,9 @@ try {
     const baseInvoke = internals.invoke;
     window.__TAG_STATUS_CALLS__ = 0;
     internals.invoke = async (command, args = {}) => {
-      if (command === "api_tag_videos" && args.size === 100 && args.page === 1) window.__TAG_STATUS_CALLS__ += 1;
+      if (command === "api_aggregate_tag_videos" && args.size === 100 && args.page === 1) window.__TAG_STATUS_CALLS__ += 1;
       const result = await baseInvoke(command, args);
-      if (command === "api_tag_videos" && Array.isArray(result?.items)) {
+      if (command === "api_aggregate_tag_videos" && Array.isArray(result?.items)) {
         result.items = result.items.map((item, index) => ({ ...item, is_finished: index !== 1 }));
       }
       return result;

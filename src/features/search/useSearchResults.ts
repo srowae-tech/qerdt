@@ -5,6 +5,7 @@ import { useAccountScope, useSourceState } from "../../shared/model/store";
 import { useContentPreferences } from "../../shared/model/contentPreferences";
 import { AUTO_LOAD_EMPTY_PAGE_LIMIT } from "../../shared/lib/useAutoLoadMore";
 import { tr } from "../../shared/i18n";
+import { aggregateAllFailed, aggregateDedupeKey, aggregateFirstError, processAggregateStatuses } from "../../shared/lib/aggregateSources";
 
 type SearchKind = "video" | "post";
 type Result = {
@@ -18,7 +19,7 @@ const CACHE_ITEMS = 200;
 
 /** Keep query identity together with its cards so pending searches never relabel old content. */
 export function useSearchResults() {
-  const { lineEpoch } = useSourceState();
+  const { sourceState } = useSourceState();
   const { accountScope } = useAccountScope();
   const { preferences, blockReason } = useContentPreferences();
   const filtering = !preferences.paused && (preferences.blockedTags.length > 0 || preferences.hideUntagged);
@@ -38,7 +39,11 @@ export function useSearchResults() {
   const cache = useRef(new Map<string, { result: Result; at: number }>());
   useEffect(() => () => { sequence.current++; }, []);
   useEffect(() => { setEmptyStreak(0); }, [filtering, preferences.blockedTags, preferences.hideUntagged]);
-  const envKey = `${accountScope}:${lineEpoch}`;
+  // Aggregate search spans every installed source: scope by the source set,
+  // not the active source, so playback auto-switching does not re-search.
+  const envKey = sourceState && sourceState !== "unsupported"
+    ? sourceState.sources.map(src => `${src.id}@${src.version}@${src.installedAt}`).sort().join("|")
+    : accountScope;
   const prevEnvRef = useRef(envKey);
 
   const publish = (value: Result | null) => { current.current = value; setResult(value); };
@@ -64,15 +69,20 @@ export function useSearchResults() {
     busy.current = true;
     setLoading(true);
     try {
-      const response = await api.search(next.keyword, next.page, 20, next.kind);
+      const response = await api.aggregateSearch(next.keyword, next.page, 20, next.kind);
+      if (next.page === 1) processAggregateStatuses(response?.sources);
+      if (aggregateAllFailed(response?.sources)) {
+        throw new Error(aggregateFirstError(response?.sources) || tr("search.searchFailedPleaseRetry"));
+      }
       if (sequence.current !== seq) return;
       const old = current.current;
       const base = next.page > 1 && old?.keyword === next.keyword && old.kind === next.kind ? old.items : [];
-      const seen = new Set(base.map(item => item.id));
-      const incoming = response?.items || [];
+      const seen = new Set(base.map(item => aggregateDedupeKey(item)));
+      const incoming = (response?.items || []) as (VideoCard | Post)[];
       const uniqueIncoming = incoming.filter(item => {
-        if (seen.has(item.id)) return false;
-        seen.add(item.id);
+        const key = aggregateDedupeKey(item);
+        if (seen.has(key)) return false;
+        seen.add(key);
         return true;
       });
       const items = [...base, ...uniqueIncoming];

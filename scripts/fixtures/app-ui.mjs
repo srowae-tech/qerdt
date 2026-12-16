@@ -167,7 +167,7 @@ export function installFixture({ theme, titles, metrics = [], metricPages = 1, m
       if (command === "check_update") return { current: "3.3.0", latest: "3.3.0", tag: "v3.3.0", has_update: false, asset: null, url: "https://github.com/zxsos/HGhubX/releases/tag/v3.3.0" };
       if (command === "source_check_update") return { updated: false, fromVersion: "1.0.0", toVersion: "1.0.0", summary: null };
       if (command === "line_auto") return { base: "https://fixture.invalid", previous: "https://fixture.invalid", switched: false, pick: { tier: "main", ms: 1, reason: "fixture", candidates: [] } };
-      if (command === "api_feed") {
+      if (command === "api_feed" || command === "api_aggregate_feed") {
         return args.size === 100 ? metricPaged(args.page || 1) : paged([]);
       }
       if (command === "api_popular_authors") {
@@ -195,10 +195,11 @@ export function installFixture({ theme, titles, metrics = [], metricPages = 1, m
         });
         return { items, pagination: { page, pages, size: pageSize, total }, supported: true };
       }
-      if (["api_category", "api_original_videos", "api_search", "api_posts", "api_post_category", "api_tag_videos"].includes(command)) {
+      if (["api_category", "api_aggregate_category", "api_original_videos", "api_search", "api_aggregate_search", "api_posts", "api_post_category", "api_tag_videos", "api_aggregate_tag_videos"].includes(command)) {
         return args.size === 100 ? metricPaged(args.page || 1) : paged(cards);
       }
       if (command === "api_post_categories") return { items: [] };
+      if (command === "api_categories" || command === "api_aggregate_categories") return { items: [], supported: true, sources: [] };
       if (command === "api_topics") return paged([topic]);
       if (command === "api_topic") return { topic, videos: paged(cards), related: [] };
       if (command === "api_tags") return { categories: tagGroups ?? [{ name: "题材", tags: [{ id: 1, name: "都市", slug: "city" }] }] };

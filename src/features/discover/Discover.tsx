@@ -15,6 +15,7 @@ import { HorizontalShelf } from "../../shared/ui/HorizontalShelf";
 import { LocalSearchInput } from "../../shared/ui/LocalSearchInput";
 import { IBack, IFireF, ILayers, IPin, IPinF, IRefresh, ISearch, ITag } from "../../shared/ui/icons";
 import { tr, useLocale } from "../../shared/i18n";
+import { aggregateAllFailed, aggregateDedupeKey, aggregateFirstError, processAggregateStatuses } from "../../shared/lib/aggregateSources";
 import { VideoSortMenu, type ServerSortOption } from "../../shared/ui/VideoSortMenu";
 import { ScrollEdgeButtons } from "../../shared/ui/ScrollEdgeButtons";
 import { TagStatusMenu, type WorkStatus } from "./TagStatusMenu";
@@ -224,7 +225,7 @@ export function TopicsPage({ onBack, wide }: { onBack: () => void; wide: boolean
         {wide && <div className="h-2" />}
       </div>
       <ScrollEdgeButtons target={scrollRef} inset="page" active={!searching} />
-      {searching && capabilities.search && <InplaceSearch kind="video" wide={wide} onClose={() => setSearching(false)} onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map((x) => x.id), index: list.findIndex((x) => x.id === v.id), title: kw ? tr("common.searchWithValue", kw) : tr("discover.searchCollections") })} />}
+      {searching && capabilities.search && <InplaceSearch kind="video" wide={wide} onClose={() => setSearching(false)} onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map((x) => x.id), videoSources: list.map((x) => x.sourceId ? { id: x.sourceId, name: x.sourceName ?? "" } : null), index: list.indexOf(v), title: kw ? tr("common.searchWithValue", kw) : tr("discover.searchCollections") })} />}
     </div>
   );
 }
@@ -384,7 +385,7 @@ export function TopicPage({ slug, name, onBack, wide }: { slug: string; name: st
             <ErrorRecoveryActions variant="surface" error={error} onRetry={() => void load(1, true)} className="mt-3" />
           </Empty>
         ) : videos.length ? (
-          <Masonry videos={videos} scopeKey={slug} wide={wide} onOpen={(v, visible) => push({ kind: "feed", videoIds: visible.map((x) => x.id), index: visible.findIndex((x) => x.id === v.id), title: topic?.title || name })} />
+          <Masonry videos={videos} scopeKey={slug} wide={wide} onOpen={(v, visible) => push({ kind: "feed", videoIds: visible.map((x) => x.id), videoSources: visible.map((x) => x.sourceId ? { id: x.sourceId, name: x.sourceName ?? "" } : null), index: visible.indexOf(v), title: topic?.title || name })} />
         ) : (
           <Empty icon={<TopicIcon size={26} />} title={tr("category.noContent")} action={tr("common.refresh")} onAction={() => void load(1, true)} />
         )}
@@ -399,7 +400,7 @@ export function TopicPage({ slug, name, onBack, wide }: { slug: string; name: st
         {wide && <div className="h-2" />}
       </div>
       <ScrollEdgeButtons target={scrollRef} inset="page" active={!searching} />
-      {searching && capabilities.search && <InplaceSearch kind="video" wide={wide} onClose={() => setSearching(false)} onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map((x) => x.id), index: list.findIndex((x) => x.id === v.id), title: kw ? tr("common.searchWithValue", kw) : tr("common.search") })} />}
+      {searching && capabilities.search && <InplaceSearch kind="video" wide={wide} onClose={() => setSearching(false)} onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map((x) => x.id), videoSources: list.map((x) => x.sourceId ? { id: x.sourceId, name: x.sourceName ?? "" } : null), index: list.indexOf(v), title: kw ? tr("common.searchWithValue", kw) : tr("common.search") })} />}
     </div>
   );
 }
@@ -741,7 +742,7 @@ export function TagsPage({ onBack, wide }: { onBack: () => void; wide: boolean }
         {wide && <div className="h-2" />}
       </div>
       <ScrollEdgeButtons target={scrollRef} inset="page" active={!searching} />
-      {searching && capabilities.search && <InplaceSearch kind="video" wide={wide} onClose={() => setSearching(false)} onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map((x) => x.id), index: list.findIndex((x) => x.id === v.id), title: kw ? tr("common.searchWithValue", kw) : tr("discover.searchTags") })} />}
+      {searching && capabilities.search && <InplaceSearch kind="video" wide={wide} onClose={() => setSearching(false)} onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map((x) => x.id), videoSources: list.map((x) => x.sourceId ? { id: x.sourceId, name: x.sourceName ?? "" } : null), index: list.indexOf(v), title: kw ? tr("common.searchWithValue", kw) : tr("discover.searchTags") })} />}
     </div>
   );
 }
@@ -839,12 +840,12 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
       const serverSort = hasListSortsRef.current ? orderSortRef.current : "";
       try {
         return serverSort
-          ? await api.tagVideos(tag, pageNum, pageSize, serverSort)
-          : await api.tagVideos(tag, pageNum, pageSize);
+          ? await api.aggregateTagVideos(tag, pageNum, pageSize, serverSort)
+          : await api.aggregateTagVideos(tag, pageNum, pageSize);
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error ?? "");
         if ((error as { code?: string } | null)?.code === "SRC_UNSUPPORTED" || /\bSRC_UNSUPPORTED\b|未实现|unimplemented|not implemented/i.test(msg)) {
-          return api.search(name, pageNum, pageSize, "video");
+          return api.aggregateSearch(name, pageNum, pageSize, "video");
         }
         throw error;
       }
@@ -856,7 +857,7 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
       requestedPages = Math.min(totalPages, TAG_METRIC_MAX_PAGES);
       all = first?.items ?? [];
       for (let start = 2; start <= requestedPages; start += 4) {
-        const batch: Promise<Awaited<ReturnType<typeof api.tagVideos>>>[] = [];
+        const batch: Promise<Awaited<ReturnType<typeof api.aggregateTagVideos>>>[] = [];
         for (let p = start; p < Math.min(start + 4, requestedPages + 1); p += 1) {
           batch.push(fetchTagVideos(p, TAG_METRIC_PAGE_SIZE));
         }
@@ -865,8 +866,8 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
         for (const result of results) all.push(...(result?.items ?? []));
       }
       if (sequence.current.video !== token) return;
-      const seen = new Set<number>();
-      const unique = all.filter(item => !seen.has(item.id) && !!seen.add(item.id));
+      const seen = new Set<string>();
+      const unique = all.filter(item => { const k = aggregateDedupeKey(item); return !seen.has(k) && !!seen.add(k); });
       setVideos(unique);
       setLoadedVideoTag(tag);
       setVideoPage(requestedPages);
@@ -877,8 +878,8 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
     } catch (error) {
       if (sequence.current.video !== token) return;
       if (all.length) {
-        const seen = new Set<number>();
-        setVideos(all.filter(item => !seen.has(item.id) && !!seen.add(item.id)));
+        const seen = new Set<string>();
+        setVideos(all.filter(item => { const k = aggregateDedupeKey(item); return !seen.has(k) && !!seen.add(k); }));
         setLoadedVideoTag(tag);
         setVideoPage(requestedPages);
         setVideoPages(totalPages);
@@ -907,22 +908,26 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
         try {
           const serverSort = hasListSortsRef.current ? orderSortRef.current : "";
           result = serverSort
-            ? await api.tagVideos(tag, next, 20, serverSort)
-            : await api.tagVideos(tag, next, 20);
+            ? await api.aggregateTagVideos(tag, next, 20, serverSort)
+            : await api.aggregateTagVideos(tag, next, 20);
         } catch (error) {
           const msg = error instanceof Error ? error.message : String(error ?? "");
           if ((error as { code?: string } | null)?.code === "SRC_UNSUPPORTED" || /\bSRC_UNSUPPORTED\b|未实现|unimplemented|not implemented/i.test(msg)) {
-            result = await api.search(name, next, 20, "video");
+            result = await api.aggregateSearch(name, next, 20, "video");
           } else {
             throw error;
           }
         }
         if (sequence.current.video !== token) return;
+        if (next === 1) processAggregateStatuses(result?.sources);
+        if (aggregateAllFailed(result?.sources)) {
+          throw new Error(aggregateFirstError(result?.sources) || tr("common.failedToLoadPleaseRetry"));
+        }
         const incoming = result?.items ?? [];
         setVideos(previous => {
           const base = reset ? [] : previous;
-          const seen = new Set(base.map(item => item.id));
-          return [...base, ...incoming.filter(item => !seen.has(item.id))];
+          const seen = new Set(base.map(item => aggregateDedupeKey(item)));
+          return [...base, ...incoming.filter(item => !seen.has(aggregateDedupeKey(item)))];
         });
         if (filteringRef.current && incoming.length > 0) {
           const visibleCount = incoming.filter(item => !blockReasonRef.current(item.tags)).length;
@@ -1126,7 +1131,7 @@ export function TagPage({ tag, name, onBack, wide }: { tag: string; name: string
             <VideoSortMenu className="ml-auto" value={metricSort} direction={metricDirection} onChange={changeMetricSort}
               serverOptions={hasListSorts ? listSorts : undefined} serverValue={orderSort} onServerChange={changeOrderSort} />
           </div>
-          <Masonry videos={visibleVideos} scopeKey={`tag-video:${tag}:${metricSort}:${metricDirection}:${workStatus}${hasListSorts ? `:${orderSort}` : ""}`} wide={wide} onOpen={(v, visible) => push({ kind: "feed", videoIds: visible.map(x => x.id), index: visible.findIndex(x => x.id === v.id), title: name })} />
+          <Masonry videos={visibleVideos} scopeKey={`tag-video:${tag}:${metricSort}:${metricDirection}:${workStatus}${hasListSorts ? `:${orderSort}` : ""}`} wide={wide} onOpen={(v, visible) => push({ kind: "feed", videoIds: visible.map(x => x.id), videoSources: visible.map(x => x.sourceId ? { id: x.sourceId, name: x.sourceName ?? "" } : null), index: visible.indexOf(v), title: name })} />
         </section>}
         <div ref={videoSentinel} className="h-2" aria-hidden="true" />
         {videoErr && visibleVideos.length > 0 && <div role="status" className="flex flex-wrap items-center justify-center gap-2 py-2 text-[12px] text-mut"><span>{tr("discover.failedToLoadVideosWithValue", videoErr)}</span><Button onClick={() => void (localPaging ? loadAllVideos() : load("video", videoPage + 1))} className="px-3 text-primary">{tr("common.retry")}</Button></div>}

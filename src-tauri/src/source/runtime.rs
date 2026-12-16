@@ -3291,6 +3291,34 @@ pub async fn invoke_source_with_ctx(
     .await
 }
 
+/// Like `invoke_source_with_ctx`, but the caller decides whether an interactive
+/// browser verification round may open for this (possibly non-active) source.
+pub async fn invoke_source_with_ctx_interactive(
+    store: Arc<SourceStore>,
+    pkg: Arc<SourcePackage>,
+    method: &str,
+    input: Value,
+    auth_token: Option<String>,
+    base_override: Option<String>,
+    timeout_secs: Option<u64>,
+    interactive: bool,
+) -> Result<Value, String> {
+    invoke_source_in_scope(
+        store,
+        pkg,
+        method,
+        input,
+        None,
+        Some((auth_token, base_override)),
+        timeout_secs,
+        true,
+        true,
+        None,
+        interactive,
+    )
+    .await
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn invoke_active_source_with_ctx(
     store: Arc<SourceStore>,

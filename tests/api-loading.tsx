@@ -73,7 +73,7 @@ Object.assign(window, {
       }],
     });
     if (cmd === "debug_log") { fixture.debug.push(String(args.msg)); return Promise.resolve(); }
-    if (!["api_feed", "api_category", "api_original_videos", "api_post_category"].includes(cmd)) return Promise.reject(`Unexpected IPC: ${cmd}`);
+    if (!["api_feed", "api_aggregate_feed", "api_category", "api_original_videos", "api_post_category"].includes(cmd)) return Promise.reject(`Unexpected IPC: ${cmd}`);
     fixture.history.push({ cmd, args });
     return new Promise((resolve, reject) => pending.push({ cmd, args, resolve, reject }));
   } },

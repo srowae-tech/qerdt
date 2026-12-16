@@ -1,7 +1,7 @@
 import { invoke, type Channel } from "@tauri-apps/api/core";
 import { tracePlayback } from "../diagnostics/playbackDiagnostics";
 import type {
-  AccountHistoryPage, AccountIdentity, AccountSnapshot, CommentPage, Detail, HotSearchVideo, HotTagItem, Paged, PlayInfo, Post, PostCategory, RankItem, SourceCategory, SourcePlaybackCapabilities, TagGroup, TopicCard, TopicDetail, User, UserDirectory, UserProfile, VideoCard,
+  AccountHistoryPage, AccountIdentity, AccountSnapshot, AggregateCategoryTarget, AggregateSourceStatus, CommentPage, Detail, HotSearchVideo, HotTagItem, Paged, PlayInfo, Post, PostCategory, RankItem, SourceCategory, SourcePlaybackCapabilities, TagGroup, TopicCard, TopicDetail, User, UserDirectory, UserProfile, VideoCard,
 } from "./types";
 import type {
   LanConnectResult,
@@ -380,6 +380,22 @@ export const api = {
       "api_search", { q, page, size, kind: "post" },
     ),
   searchHot: () => call<{ items: HotSearchVideo[] }>("api_search_hot"),
+  /** Multi-source aggregate reads: every installed source with the capability,
+   *  merged + de-duplicated in Rust; items carry sourceId/sourceName. */
+  aggregateFeed: (page = 1, size = 20) => call<Paged<VideoCard>>("api_aggregate_feed", { page, size }),
+  aggregateTagVideos: (tag: string, page = 1, size = 20, sort: string = "latest") =>
+    call<Paged<VideoCard>>("api_aggregate_tag_videos", { tag, page, size, sort }),
+  aggregateSearch: (q: string, page = 1, size = 20, kind?: "video" | "post") =>
+    call<Paged<VideoCard> & { keyword: string }>("api_aggregate_search", { q, page, size, kind: kind ?? null }),
+  aggregateSearchPosts: (q: string, page = 1, size = 20) =>
+    call<Paged<Post> & { keyword: string }>("api_aggregate_search", { q, page, size, kind: "post" }),
+  aggregateCategories: () =>
+    call<{ items: SourceCategory[]; supported?: boolean; sources?: AggregateSourceStatus[] }>("api_aggregate_categories"),
+  aggregateCategory: (targets: AggregateCategoryTarget[], page = 1, size = 20, sort?: string, order?: string) =>
+    call<Paged<VideoCard>>("api_aggregate_category", {
+      targets: targets.map(t => ({ sourceId: t.sourceId, cate: t.cate })),
+      page, size, sort: sort ?? null, order: order ?? null,
+    }),
   posts: (page = 1, size = 20, sort?: string) =>
     call<Paged<Post>>("api_posts", { page, size, sort: sort ?? null }),
   post: (id: number) => call<Post & { content?: string; video_url?: string }>("api_post", { id }),

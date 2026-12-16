@@ -9,6 +9,7 @@ use super::manifest::{
 };
 use super::runtime::{
     host_http_request, invoke_source, invoke_source_for_check, invoke_source_init_ephemeral,
+    invoke_source_with_ctx_interactive,
 };
 use super::share_link::emit_transfer_progress;
 use super::store::{CatalogSourceRecord, InstalledSourceSummary, SourceStateSnapshot};
@@ -2058,6 +2059,34 @@ pub(crate) async fn invoke_active_with_fallback(
         base_override,
         timeout_secs,
         Some(active_epoch),
+    )
+    .await
+}
+
+/// Invoke one installed source by id without activating it (multi-source aggregation).
+/// The caller supplies that source's own session token / line origin; no active-source
+/// epoch is attached, so switching the active source does not cancel aggregate reads.
+pub(crate) async fn invoke_by_source_id(
+    source_id: &str,
+    method: &str,
+    input: Value,
+    auth_token: Option<String>,
+    base_override: Option<String>,
+    interactive: bool,
+) -> Result<Value, String> {
+    let store = store_arc();
+    let pkg = store
+        .get_package(source_id)
+        .ok_or_else(|| crate::i18n_err::key("error.sourceNotFound"))?;
+    invoke_source_with_ctx_interactive(
+        store,
+        pkg,
+        method,
+        input,
+        auth_token,
+        base_override,
+        None,
+        interactive,
     )
     .await
 }

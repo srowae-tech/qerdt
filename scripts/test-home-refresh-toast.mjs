@@ -51,7 +51,7 @@ try {
       author: { id: 1, name: "示例作者" },
     }));
     window.__TAURI_INTERNALS__.invoke = async (command, args = {}) => {
-      if (command === "api_feed") {
+      if (command === "api_aggregate_feed") {
         window.__FEED_CALLS__ += 1;
         return { items: cards, pagination: { page: args.page || 1, pages: 1, size: 30, total: cards.length } };
       }

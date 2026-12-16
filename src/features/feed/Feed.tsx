@@ -33,6 +33,8 @@ const MobileHoldGuide = lazy(() => import("./MobileHoldGuide"));
 
 type Props = {
   videoIds: number[];
+  /** Aggregate lists: owning source per videoIds entry (parallel array). */
+  videoSources?: ({ id: string; name: string } | null)[];
   startIndex?: number;
   title?: string;
   mode: "home" | "context";
@@ -48,13 +50,13 @@ type Props = {
 };
 
 export default function Feed({
-  videoIds, startIndex = 0, title = "", mode, kind = "video", active, bottomInset,
+  videoIds, videoSources, startIndex = 0, title = "", mode, kind = "video", active, bottomInset,
   onBack, onNearEnd, onBlocked, startEp, startTime,
 }: Props) {
   const { isLiked, isFav, setLiked, setCollected, setFollowing, toggleFollowLocal, actionPending, accountScope, accountGeneration, addHistory, user, history, follows } = useAccount();
   const { muted, setMuted, volume, setVolume } = usePlaybackAudio();
   const { theater, setTheater, fs: storeFs, setFs, clean, setClean, setLocked } = usePlaybackChrome();
-  const { lineEpoch, capabilities, activeSource } = useSourceState();
+  const { lineEpoch, capabilities, activeSource, activateAggregateSource } = useSourceState();
   const activeSourceRev = activeSource ? `${activeSource.id}@${activeSource.version}@${activeSource.installedAt}` : "";
   const sourceOrganization = useSourceOrganization();
   const { push } = useNavigationActions();
@@ -89,8 +91,8 @@ export default function Feed({
     relatedByVideo, relatedByVideoRef, putRelated, pinnedIds,
   } = useFeedMediaCache(cacheIdsRef, cacheIndexRef, activeCacheKeysRef);
 
-  const { details, putDetail, detailsRef, posts, putPost, postsRef, tagsByKey, requestDetail, effectiveVideoIds } = useFeedDetails({
-    videoIds, mode, kind, activeSourceRev, accountScope, accountGeneration: accountGeneration(), lineEpoch, originEpoch, filtering, revision,
+  const { details, putDetail, detailsRef, posts, putPost, postsRef, tagsByKey, requestDetail, effectiveVideoIds, effectiveVideoSources } = useFeedDetails({
+    videoIds, videoSources, mode, kind, activeSourceRev, accountScope, accountGeneration: accountGeneration(), lineEpoch, originEpoch, filtering, revision,
     blockReason, checked, tagErrors,
   });
 
@@ -145,7 +147,20 @@ export default function Feed({
   });
 
   const curId = effectiveVideoIds[index];
-  const nextVideoId = effectiveVideoIds[index + 1];
+  const curSource = effectiveVideoSources[index] ?? null;
+  const nextSource = effectiveVideoSources[index + 1] ?? null;
+  // Aggregate item: detail/playback/account state belong to its owning source.
+  // Activate that source (stack preserved) and gate loading until it is active,
+  // so a request can never resolve against the previously active source.
+  const sourceReady = !curSource || activeSource?.id === curSource.id;
+  useEffect(() => {
+    if (active && curSource && activeSource?.id !== curSource.id) {
+      void activateAggregateSource(curSource.id).catch(() => {});
+    }
+  }, [active, curSource, activeSource?.id, activateAggregateSource]);
+  const nextVideoId = sourceReady && (!nextSource || !curSource || nextSource.id === curSource.id)
+    ? effectiveVideoIds[index + 1]
+    : undefined;
   const relatedKey = `${lineEpoch}:${curId}`;
   const related = relatedByVideo[relatedKey] || [];
   const detail = details[curId];
@@ -154,7 +169,7 @@ export default function Feed({
   const currentTags = tagKey in tagsByKey ? tagsByKey[tagKey] : (kind === "post" ? posts[curId]?.tags : detail?.tags);
   const tagsReady = !!checked[tagKey] || tagKey in tagsByKey;
   const blocked = filtering && tagsReady ? blockReason(currentTags) : null;
-  const allowed = !filtering || (tagsReady && !blocked);
+  const allowed = sourceReady && (!filtering || (tagsReady && !blocked));
   const closePanels = useCallback(() => { setPanel(null); setQuickMenu(null); setTagMenu(false); setShortcutsOpen(false); }, [setPanel]);
   const openPreferences = () => { closePanels(); push({ kind: "settings", section: "content" }); };
   const openTagMenu = (selected: string[] = []) => { setTagSelection(selected); setPanel(null); setTagMenu(true); };
@@ -512,7 +527,7 @@ export default function Feed({
                 {isActive && <FeedItemChrome
                   isActive={isActive} pageActive={active} isDesktop={isDesktop} fs={fs} clean={clean} controlsLocked={controlsLocked} idle={chromeIdle} rotated={rotated} mode={mode} kind={kind}
                   title={title} index={index} effectiveLength={effectiveVideoIds.length} bottomInset={bottomInset}
-                  curEp={curEp} duration={duration} meta={meta} post={post} desktopScrubbing={desktopScrubbing}
+                  curEp={curEp} duration={duration} meta={meta} sourceName={curSource?.name} post={post} desktopScrubbing={desktopScrubbing}
                   landscapeVideo={landscapeVideo} capsuleOn={capsuleOn} zoom={zoom} setZoom={setZoom}
                   liked={liked} collected={collected} likePending={likePending} collectPending={collectPending}
                   heartBurst={heartBurst} likeCount={likeCount} collectCount={collectCount}
@@ -562,7 +577,7 @@ export default function Feed({
       {searching && mode === "context" && active && capabilities.search && (
         <Suspense fallback={null}>
           <InplaceSearch kind={kind} wide={isDesktop} onClose={() => setSearching(false)}
-            onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map(x => x.id), index: list.findIndex(x => x.id === v.id), title: kw ? tr("common.searchWithValue", kw) : tr("common.search") })}
+            onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map(x => x.id), videoSources: list.map(x => x.sourceId ? { id: x.sourceId, name: x.sourceName ?? "" } : null), index: list.findIndex(x => x.id === v.id), title: kw ? tr("common.searchWithValue", kw) : tr("common.search") })}
             onOpenPost={(p) => push({ kind: "post", id: p.id })} />
         </Suspense>
       )}

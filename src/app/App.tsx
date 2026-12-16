@@ -125,14 +125,19 @@ const isSelectableText = (target: EventTarget | null) => {
 };
 
 function useAvailableTabs(): readonly Tab[] {
-  const { capabilities, activeSource } = useSourceState();
-  const canHome = capabilities.home;
-  const canSearch = capabilities.search;
+  const { capabilities, activeSource, sourceState } = useSourceState();
+  // Aggregate surfaces union capabilities across every installed source.
+  const all = sourceState && sourceState !== "unsupported" ? sourceState.sources : [];
+  const anyCap = (pick: (c: (typeof all)[number]["capabilities"]) => boolean) =>
+    all.length ? all.some((src) => pick(src.capabilities)) : false;
+  const canHome = capabilities.home || anyCap((c) => c.home);
+  const canSearch = capabilities.search || anyCap((c) => c.search);
   const canCategory = capabilities.catalog.categories
     || capabilities.catalog.tags
     || capabilities.catalog.rankings
     || capabilities.catalog.authors
     || capabilities.posts
+    || anyCap((c) => c.catalog.categories || c.catalog.tags || c.catalog.rankings || c.catalog.authors || c.posts)
     || Boolean(activeSource?.catalog?.channels?.some((c) => (c.kind === "post" ? capabilities.posts : capabilities.catalog.categories)));
   return useMemo<readonly Tab[]>(() => {
     const tabs: Tab[] = [];
@@ -562,6 +567,20 @@ const StackPage = memo(function StackPage(props: Parameters<typeof StackPageCont
   );
 });
 
+/** Post detail from an aggregate list: activate the owning source first so
+ *  detail/comments/account actions bind to that source, never the previous one. */
+function AggregatePostPage({ id, sourceId, onBack, active, unsupported }: {
+  id: number; sourceId?: string; onBack: () => void; active: boolean; unsupported: ReactNode;
+}) {
+  const { capabilities, activeSource, activateAggregateSource } = useSourceState();
+  const ready = !sourceId || activeSource?.id === sourceId;
+  useEffect(() => {
+    if (sourceId && activeSource?.id !== sourceId) void activateAggregateSource(sourceId).catch(() => {});
+  }, [sourceId, activeSource?.id, activateAggregateSource]);
+  if (!ready) return <PageLoading />;
+  return capabilities.posts ? <PostDetail id={id} onBack={onBack} active={active} /> : <>{unsupported}</>;
+}
+
 function StackPageContent({ page, onBack, wide, top, bottomInset, overlayOpen }: {
   page: Page; onBack: () => void; wide: boolean; top: boolean; bottomInset: number; overlayOpen: boolean;
 }) {
@@ -569,17 +588,17 @@ function StackPageContent({ page, onBack, wide, top, bottomInset, overlayOpen }:
   const unsupported = <Empty icon={<IGrid size={26} />} title={tr("app.currentSourceDoesNotSupportThis")} action={tr("common.back")} onAction={onBack} />;
   if (page.kind === "feed") {
     return (
-      <Feed videoIds={page.videoIds} startIndex={page.index} title={page.title} kind={page.feedKind || "video"}
+      <Feed videoIds={page.videoIds} videoSources={page.videoSources} startIndex={page.index} title={page.title} kind={page.feedKind || "video"}
         startEp={page.startEp} startTime={page.startTime}
         mode="context" active={top && !overlayOpen} bottomInset={bottomInset} onBack={onBack} />
     );
   }
-  if (page.kind === "channel") return <ChannelPage cate={page.cate} name={page.name} onBack={onBack} wide={wide} />;
+  if (page.kind === "channel") return <ChannelPage cate={page.cate} name={page.name} aggTargets={page.aggTargets} onBack={onBack} wide={wide} />;
   if (page.kind === "ranks") return capabilities.catalog.rankings
     ? <RankPage active={top && !overlayOpen} onBack={onBack} wide={wide} /> : unsupported;
   if (page.kind === "settings") return <SettingsPage onBack={onBack} wide={wide} initialSection={page.section} />;
   if (page.kind === "posts") return capabilities.posts ? <PostsPage onBack={onBack} wide={wide} /> : unsupported;
-  if (page.kind === "post") return capabilities.posts ? <PostDetail id={page.id} onBack={onBack} active={top && !overlayOpen} /> : unsupported;
+  if (page.kind === "post") return <AggregatePostPage id={page.id} sourceId={page.sourceId} onBack={onBack} active={top && !overlayOpen} unsupported={unsupported} />;
   if (page.kind === "topics") return capabilities.catalog.topics ? <TopicsPage onBack={onBack} wide={wide} /> : unsupported;
   if (page.kind === "topic") return capabilities.catalog.topics ? <TopicPage slug={page.slug} name={page.name} onBack={onBack} wide={wide} /> : unsupported;
   if (page.kind === "tags") return capabilities.catalog.tags ? <TagsPage onBack={onBack} wide={wide} /> : unsupported;
@@ -755,9 +774,9 @@ const MainTabs = memo(function MainTabs({ wide, pageActive, covered, bottomInset
 }) {
   const locale = useLocale();
   const { tab, setTab } = useNavigation();
-  const { activeSource } = useSourceState();
-  const sourceScope = activeSource
-    ? `${activeSource.id}@${activeSource.version}@${activeSource.installedAt}`
+  const { sourceState } = useSourceState();
+  const sourceScope = sourceState && sourceState !== "unsupported"
+    ? sourceState.sources.map((src) => `${src.id}@${src.version}@${src.installedAt}`).sort().join("|")
     : "";
   const availableTabs = useAvailableTabs();
   const defaultTab = availableTabs[0] ?? "profile";

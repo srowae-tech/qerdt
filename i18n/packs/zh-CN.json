@@ -198,6 +198,8 @@
     "account.works": "作品",
     "account.youCanAdjustBlockedTagsIn": "{0}。你可以在内容偏好中调整屏蔽标签{1}。",
     "account.yourRecordsAreSafeRetryTo": "记录仍在，重试后继续浏览。",
+    "aggregate.partialFailure": "部分视频源加载失败：{0}",
+    "aggregate.sourceRemoved": "视频源「{0}」已失效，已自动移除",
     "agreement.agreeAndContinue": "签署同意并继续",
     "agreement.agreementText": "协议正文",
     "agreement.agreementVersion": "协议版本 {0}",

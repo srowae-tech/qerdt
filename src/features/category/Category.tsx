@@ -17,6 +17,7 @@ import { ActiveSourcePill } from "../../shared/ui/ActiveSourcePill";
 import { HorizontalShelf } from "../../shared/ui/HorizontalShelf";
 import { IAward, IBack, IChevR, IClock, IFilm, IFlame, ILayers, ISearch, ISpark, IStar, ITag, ITrophy, IUser } from "../../shared/ui/icons";
 import { tr } from "../../shared/i18n";
+import { aggregateAllFailed, aggregateDedupeKey, aggregateFirstError, processAggregateStatuses } from "../../shared/lib/aggregateSources";
 import { useTabSwipe } from "../../shared/ui/hooks/useTabSwipe";
 import { VideoSortMenu } from "../../shared/ui/VideoSortMenu";
 import { ScrollEdgeButtons } from "../../shared/ui/ScrollEdgeButtons";
@@ -106,9 +107,15 @@ function sanitizeRuntimeCategories(items: unknown): SourceCategory[] {
     if (typeof id !== "string" || typeof name !== "string") continue;
     const trimmedId = id.trim();
     const trimmedName = name.trim();
-    if (!trimmedId || trimmedId === "__feed__" || !trimmedName || seen.has(trimmedId)) continue;
-    seen.add(trimmedId);
-    out.push({ id: trimmedId, name: trimmedName });
+    if (!trimmedId || trimmedId === "__feed__" || !trimmedName || seen.has(trimmedName)) continue;
+    seen.add(trimmedName);
+    const rawTargets = (item as { targets?: unknown }).targets;
+    const targets = Array.isArray(rawTargets)
+      ? rawTargets.filter((t): t is { sourceId: string; cate: string } =>
+          Boolean(t) && typeof (t as { sourceId?: unknown }).sourceId === "string"
+          && typeof (t as { cate?: unknown }).cate === "string")
+      : undefined;
+    out.push({ id: trimmedId, name: trimmedName, targets });
   }
   return out;
 }
@@ -136,14 +143,15 @@ const ChannelVideoRowShelf = memo(function ChannelVideoRowShelf({ label, active,
     navPush({
       kind: "feed",
       videoIds: list.map((x) => x.id),
-      index: list.findIndex((x) => x.id === v.id),
+      videoSources: list.map((x) => x.sourceId ? { id: x.sourceId, name: x.sourceName ?? "" } : null),
+      index: list.indexOf(v),
       title: feedTitle,
     });
   }, []);
   return (
     <ShelfRow label={label} active={active} itemCount={visible.length}>
       {visible.map((v, idx) => (
-        <RowCard key={v.id} v={v} fetchPriority={channelIndex >= 2 || idx >= 4 ? "low" : undefined} onOpenVideo={handleOpenVideo} />
+        <RowCard key={v.sourceId ? `${v.sourceId}:${v.id}` : v.id} v={v} fetchPriority={channelIndex >= 2 || idx >= 4 ? "low" : undefined} onOpenVideo={handleOpenVideo} />
       ))}
     </ShelfRow>
   );
@@ -152,8 +160,14 @@ const ChannelVideoRowShelf = memo(function ChannelVideoRowShelf({ label, active,
 /* ================= 分类总览 ================= */
 export default function Category({ wide, active }: { wide: boolean; active: boolean }) {
   const { push } = useNavigationActions();
-  const handleOpenPost = useCallback((id: number) => push({ kind: "post", id }), [push]);
-  const { lineEpoch, activeSource, capabilities } = useSourceState();
+  const handleOpenPost = useCallback((post: Post) => push({ kind: "post", id: post.id, sourceId: post.sourceId }), [push]);
+  const { lineEpoch, activeSource, capabilities, sourceState } = useSourceState();
+  const sourceSetKey = sourceState && sourceState !== "unsupported"
+    ? sourceState.sources.map((src) => `${src.id}@${src.version}@${src.installedAt}`).sort().join("|")
+    : "";
+  const hasAggregateCategories = sourceState && sourceState !== "unsupported"
+    ? sourceState.sources.some((src) => src.capabilities.catalog.categories)
+    : capabilities.catalog.categories;
   const { accountScope, accountGeneration } = useAccountScope();
   const [previews, setPreviews] = useState<PreviewSnapshot>(() => ({ scope: "", byChannel: new Map() }));
   const mounted = useRef(false);
@@ -248,11 +262,14 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
         const items = result?.items || [];
         publish({ loading: false, posts: cap === undefined ? items : items.slice(0, cap) });
       } else if (ch?.kind === "feed" || key === "__feed__") {
-        const result = await api.feed(1, DEFAULT_PREVIEW_LIMIT);
+        const result = await api.aggregateFeed(1, DEFAULT_PREVIEW_LIMIT);
+        processAggregateStatuses(result?.sources);
         publish({ loading: false, videos: result?.items || [] });
       } else {
         const result = await api.category(ch?.preview?.cate?.trim() || key, 1, size, sort);
-        const items = result?.items || [];
+        const items = (result?.items || []).map((item) => activeSource
+          ? { ...item, sourceId: item.sourceId ?? activeSource.id, sourceName: item.sourceName ?? activeSource.name }
+          : item);
         publish({ loading: false, videos: cap === undefined ? items : items.slice(0, cap) });
       }
       gate.succeeded(key);
@@ -263,7 +280,7 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
     } finally {
       pending.current.delete(inFlightKey);
     }
-  }, [previewScope, accountGeneration, accountRevision, gate, serializePreviews]);
+  }, [previewScope, accountGeneration, accountRevision, gate, serializePreviews, activeSource]);
 
   const drainPreviews = useCallback(function drain() {
     if (!mounted.current || !activeRef.current || scopeRef.current !== previewScope
@@ -350,29 +367,28 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
     };
   }, [active, paused, previewScope, channels, showDefaultPosts, drainPreviews]);
 
-  const runtimeCategoriesScope = JSON.stringify([
-    activeSource?.id, activeSource?.version, activeSource?.installedAt, accountScope, accountGeneration(), lineEpoch,
-  ]);
+  const runtimeCategoriesScope = JSON.stringify([sourceSetKey]);
   const runtimeCategoriesScopeRef = useRef(runtimeCategoriesScope);
   runtimeCategoriesScopeRef.current = runtimeCategoriesScope;
   const [runtimeCategoriesState, setRuntimeCategoriesState] = useState<{ scope: string; items: SourceCategory[] } | null>(null);
   const runtimeCategoriesLoadedScope = useRef("");
   const runtimeCategoriesPendingScope = useRef("");
   const runtimeCategories =
-    capabilities.catalog.categories && runtimeCategoriesState?.scope === runtimeCategoriesScope
+    hasAggregateCategories && runtimeCategoriesState?.scope === runtimeCategoriesScope
       ? runtimeCategoriesState.items
       : null;
   const [runtimeSiteAccess, setRuntimeSiteAccess] = useState<{ scope: string; error: string } | null>(null);
   const categoriesVerification = runtimeSiteAccess?.scope === runtimeCategoriesScope ? runtimeSiteAccess.error : null;
   const loadRuntimeCategories = useCallback(() => {
     const waiting = gate.first();
-    if (!activeRef.current || !capabilities.catalog.categories || (waiting && waiting.target !== DIRECTORY)) return;
+    if (!activeRef.current || !hasAggregateCategories || (waiting && waiting.target !== DIRECTORY)) return;
     const scope = runtimeCategoriesScope;
     if (runtimeCategoriesLoadedScope.current === scope || runtimeCategoriesPendingScope.current === scope) return;
     runtimeCategoriesPendingScope.current = scope;
     gate.retrying(DIRECTORY);
     setRuntimeSiteAccess(null);
-    void api.categories().then((result) => {
+    void api.aggregateCategories().then((result) => {
+      processAggregateStatuses(result?.sources);
       if (!mounted.current || runtimeCategoriesScopeRef.current !== scope) return;
       gate.succeeded(DIRECTORY);
       runtimeCategoriesLoadedScope.current = scope;
@@ -391,7 +407,7 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
         runtimeCategoriesPendingScope.current = "";
       }
     });
-  }, [runtimeCategoriesScope, capabilities.catalog.categories, serializePreviews, gate]);
+  }, [runtimeCategoriesScope, hasAggregateCategories, serializePreviews, gate]);
   useEffect(() => {
     if (active && !paused && !categoriesVerification) loadRuntimeCategories();
   }, [active, paused, categoriesVerification, loadRuntimeCategories]);
@@ -479,9 +495,12 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
             </div>
             <div className="flex flex-wrap gap-2">
               {runtimeCategories.map((item) => (
-                <Button key={item.id} onClick={() => push({ kind: "channel", cate: item.id, name: item.name })}
+                <Button key={item.name} onClick={() => push({ kind: "channel", cate: item.id, name: item.name, aggTargets: item.targets })}
                   className="ios-filter-pill shrink-0 max-w-full">
                   <span className="truncate">{item.name}</span>
+                  {item.targets && item.targets.length > 1 && (
+                    <span className="text-[11px] text-mut">{item.targets.length}</span>
+                  )}
                 </Button>
               ))}
             </div>
@@ -514,7 +533,7 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
                     {visible.map((post, idx) => (
                       <div key={post.id} className="ios-row-card"><MediaCard itemId={post.id} title={post.title} cover={post.cover} coverFallbacks={post.cover_fallbacks} coverRole="post"
                         fetchPriority={ci >= 2 || idx >= 4 ? "low" : undefined}
-                        subtitle={tr("common.views", fmt(post.hot))} onOpenId={handleOpenPost} /></div>
+                        subtitle={[post.sourceName, tr("common.views", fmt(post.hot))].filter(Boolean).join(" · ")} onOpen={() => handleOpenPost(post)} /></div>
                     ))}
                   </ShelfRow>}</FilteredContent>
                 )}
@@ -562,7 +581,7 @@ export default function Category({ wide, active }: { wide: boolean; active: bool
                 {visible.map((post, idx) => (
                   <div key={post.id} className="ios-row-card"><MediaCard itemId={post.id} title={post.title} cover={post.cover} coverFallbacks={post.cover_fallbacks} coverRole="post"
                     fetchPriority={channels.length >= 2 || idx >= 4 ? "low" : undefined}
-                    subtitle={tr("common.views", fmt(post.hot))} onOpenId={handleOpenPost} /></div>
+                    subtitle={[post.sourceName, tr("common.views", fmt(post.hot))].filter(Boolean).join(" · ")} onOpen={() => handleOpenPost(post)} /></div>
                 ))}
               </ShelfRow>}</FilteredContent>
             )}
@@ -587,13 +606,14 @@ function PreviewStatus({ name, error, onRetry }: { name: string; error?: string;
 const METRIC_PAGE_SIZE = 100;
 const METRIC_MAX_PAGES = 30;
 
-export function ChannelPage({ cate, name, onBack, wide, sorts }: {
-  cate: string; name: string; onBack: () => void; wide: boolean; sorts?: readonly CatalogSort[];
+export function ChannelPage({ cate, name, aggTargets, onBack, wide, sorts }: {
+  cate: string; name: string; aggTargets?: { sourceId: string; cate: string }[]; onBack: () => void; wide: boolean; sorts?: readonly CatalogSort[];
 }) {
   const { push } = useNavigationActions();
   const { lineEpoch, activeSource, capabilities } = useSourceState();
   const { accountScope, accountGeneration } = useAccountScope();
   const channelScope = JSON.stringify([
+    aggTargets?.map((t) => `${t.sourceId}:${t.cate}`).sort().join("|") ?? "",
     activeSource?.id ?? "", activeSource?.version ?? "", activeSource?.installedAt ?? 0, accountScope, accountGeneration(), lineEpoch,
   ]);
   const { preferences, blockReason } = useContentPreferences();
@@ -657,17 +677,42 @@ export function ChannelPage({ cate, name, onBack, wide, sorts }: {
   const sentinel = useRef<HTMLDivElement>(null);
   const scrollContainer = useRef<HTMLDivElement>(null);
 
-  const fetchChannelPage = (targetPage: number, size: number, sortValue: string, orderValue: string, jsonOnly = false) =>
-    isFeedChannel
-      ? api.feed(targetPage, size)
-      : api.category(
-          cate,
-          targetPage,
-          size,
-          hasServerSorts && sortValue ? sortValue : undefined,
-          jsonOnly,
-          hasListSorts && orderValue ? orderValue : undefined,
-        );
+  const fetchChannelPage = async (targetPage: number, size: number, sortValue: string, orderValue: string, jsonOnly = false) => {
+    if (aggTargets?.length) {
+      const result = await api.aggregateCategory(
+        aggTargets, targetPage, size,
+        hasServerSorts && sortValue ? sortValue : undefined,
+        hasListSorts && orderValue ? orderValue : undefined,
+      );
+      if (targetPage === 1) processAggregateStatuses(result?.sources);
+      if (aggregateAllFailed(result?.sources)) {
+        throw new Error(aggregateFirstError(result?.sources) || tr("common.loadFailed"));
+      }
+      return result;
+    }
+    if (isFeedChannel) {
+      const result = await api.aggregateFeed(targetPage, size);
+      if (targetPage === 1) processAggregateStatuses(result?.sources);
+      if (aggregateAllFailed(result?.sources)) {
+        throw new Error(aggregateFirstError(result?.sources) || tr("common.loadFailed"));
+      }
+      return result;
+    }
+    const result = await api.category(
+      cate,
+      targetPage,
+      size,
+      hasServerSorts && sortValue ? sortValue : undefined,
+      jsonOnly,
+      hasListSorts && orderValue ? orderValue : undefined,
+    );
+    return {
+      ...result,
+      items: (result?.items || []).map((item) => activeSource
+        ? { ...item, sourceId: item.sourceId ?? activeSource.id, sourceName: item.sourceName ?? activeSource.name }
+        : item),
+    };
+  };
 
   const loadMetricPages = async (metric: VideoSortMetric, sortOverride: string = serverSort, orderOverride: string = orderSort) => {
     if (metric === "default") return;
@@ -684,7 +729,7 @@ export function ChannelPage({ cate, name, onBack, wide, sorts }: {
       const first = await fetchChannelPage(1, METRIC_PAGE_SIZE, sortOverride, orderOverride, true);
       if (seq !== requestSeq.current) return;
       totalPages = Math.max(1, first?.pagination?.pages || 1);
-      requestedPages = Math.min(totalPages, METRIC_MAX_PAGES);
+      requestedPages = Math.min(totalPages, Math.max(1, Math.floor(METRIC_MAX_PAGES / Math.max(1, aggTargets?.length ?? 1))));
       all = first?.items || [];
       for (let start = 2; start <= requestedPages; start += 4) {
         const batch: Promise<Awaited<ReturnType<typeof fetchChannelPage>>>[] = [];
@@ -696,8 +741,8 @@ export function ChannelPage({ cate, name, onBack, wide, sorts }: {
         for (const result of results) all.push(...(result?.items || []));
       }
       if (seq !== requestSeq.current) return;
-      const seen = new Set<number>();
-      const unique = all.filter((item) => !seen.has(item.id) && !!seen.add(item.id));
+      const seen = new Set<string>();
+      const unique = all.filter((item) => { const k = aggregateDedupeKey(item); return !seen.has(k) && !!seen.add(k); });
       setPageItems([unique]);
       setPage(requestedPages);
       setPages(totalPages);
@@ -707,8 +752,8 @@ export function ChannelPage({ cate, name, onBack, wide, sorts }: {
     } catch (e) {
       if (seq !== requestSeq.current) return;
       if (all.length) {
-        const seen = new Set<number>();
-        setPageItems([all.filter((item) => !seen.has(item.id) && !!seen.add(item.id))]);
+        const seen = new Set<string>();
+        setPageItems([all.filter((item) => { const k = aggregateDedupeKey(item); return !seen.has(k) && !!seen.add(k); })]);
         setPage(requestedPages);
         setPages(totalPages);
         setDisplayedFilter(filterKey(sortOverride, orderOverride, metric));
@@ -762,8 +807,8 @@ export function ChannelPage({ cate, name, onBack, wide, sorts }: {
       if (seq !== requestSeq.current) return;
       const incoming = res?.items || [];
       const base = reset ? [] : pageItemsRef.current;
-      const seen = new Set(base.flat().map((x) => x.id));
-      const nextPageItems = [...base, incoming.filter((x) => !seen.has(x.id))];
+      const seen = new Set(base.flat().map((x) => aggregateDedupeKey(x)));
+      const nextPageItems = [...base, incoming.filter((x) => !seen.has(aggregateDedupeKey(x)))];
       const nextPages = res?.pagination?.pages || next;
       pageItemsRef.current = nextPageItems;
       setPageItems(nextPageItems);
@@ -1081,7 +1126,7 @@ export function ChannelPage({ cate, name, onBack, wide, sorts }: {
         )}
         {visibleItems.length ? (
           <div inert={replacing || undefined} className={replacing ? "opacity-60" : undefined}>
-            <Masonry videos={visibleItems} scopeKey={`${filterKey(serverSort, orderSort, metricSort)}:${metricDirection}`} wide={wide} onOpen={(v, visible) => { if (!replacing) push({ kind: "feed", videoIds: visible.map((x) => x.id), index: visible.findIndex((x) => x.id === v.id), title: name }); }} />
+            <Masonry videos={visibleItems} scopeKey={`${filterKey(serverSort, orderSort, metricSort)}:${metricDirection}`} wide={wide} onOpen={(v, visible) => { if (!replacing) push({ kind: "feed", videoIds: visible.map((x) => x.id), videoSources: visible.map((x) => x.sourceId ? { id: x.sourceId, name: x.sourceName ?? "" } : null), index: visible.indexOf(v), title: name }); }} />
           </div>
         ) : err ? (
           <Empty icon={<ChannelGlyph size={26} />} title={tr("common.loadFailed")} sub={err} action={tr("common.retry")} onAction={() => void (metricSort === "default" ? loadMore(true, serverSort, orderSort, true) : loadMetricPages(metricSort))}>
@@ -1101,7 +1146,7 @@ export function ChannelPage({ cate, name, onBack, wide, sorts }: {
         )}
       </div>
       <ScrollEdgeButtons target={scrollContainer} inset="page" active={!searching} />
-      {searching && capabilities.search && <InplaceSearch kind="video" wide={wide} onClose={() => setSearching(false)} onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map((x) => x.id), index: list.findIndex((x) => x.id === v.id), title: kw ? tr("common.searchWithValue", kw) : tr("common.searchWithValue", name) })} />}
+      {searching && capabilities.search && <InplaceSearch kind="video" wide={wide} onClose={() => setSearching(false)} onOpenVideo={(v, list, kw) => push({ kind: "feed", videoIds: list.map((x) => x.id), videoSources: list.map((x) => x.sourceId ? { id: x.sourceId, name: x.sourceName ?? "" } : null), index: list.indexOf(v), title: kw ? tr("common.searchWithValue", kw) : tr("common.searchWithValue", name) })} />}
     </div>
   );
 }

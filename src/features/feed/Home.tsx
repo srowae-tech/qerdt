@@ -14,6 +14,7 @@ import { Button } from "../../shared/ui/ios/controls";
 import { useContentPreferences } from "../../shared/model/contentPreferences";
 import { PreferenceStorageNotice } from "../../shared/ui/PreferenceStorageNotice";
 import { tr } from "../../shared/i18n";
+import { aggregateAllFailed, aggregateDedupeKey, aggregateFirstError, processAggregateStatuses } from "../../shared/lib/aggregateSources";
 import {
   buildRandomPageDeck,
   getRecentHomeIds,
@@ -104,13 +105,15 @@ async function fetchPinnedTagsBatch(
       if (reset) state.lastFirstPage.set(tag, nextPage);
       visited.add(nextPage);
       try {
-        let res = await api.tagVideos(tag, nextPage, 30);
+        let res = await api.aggregateTagVideos(tag, nextPage, 30);
         let list = res?.items || [];
         if (!list.length && nextPage > 1 && !visited.has(1)) {
           visited.add(1);
-          res = await api.tagVideos(tag, 1, 30);
+          res = await api.aggregateTagVideos(tag, 1, 30);
           list = res?.items || [];
         }
+        if (reset) processAggregateStatuses(res?.sources);
+        if (aggregateAllFailed(res?.sources)) throw new Error(aggregateFirstError(res?.sources) || "load failed");
         succeeded++;
         collected.push(...list);
         const totalPages = res?.pagination?.pages ?? 0;
@@ -141,8 +144,11 @@ async function fetchPinnedTagsBatch(
   );
 
   if (succeeded === 0 && firstError !== null) throw firstError;
-  const deduped = new Map<number, VideoCard>();
-  for (const item of collected) deduped.set(item.id, item);
+  const deduped = new Map<string, VideoCard>();
+  for (const item of collected) {
+    const key = aggregateDedupeKey(item);
+    if (!deduped.has(key)) deduped.set(key, item);
+  }
   const recentIds = getRecentHomeIds(recentKey);
   const ranked = rankUnseenFirst([...deduped.values()], recentIds);
   return {
@@ -299,16 +305,18 @@ export default function Home({ active, bottomInset }: { active: boolean; bottomI
           if (reset && !recoveryPage) lastFeedFirstPageRef.current = targetPage;
           pendingFeedPage = targetPage;
           feedVisitedRef.current.add(targetPage);
-          let res = await api.feed(targetPage, 30);
+          let res = await api.aggregateFeed(targetPage, 30);
           if (!isCurrent()) {
             retryAfterScopeChange = requestPinnedKey !== pinnedKeyRef.current || !itemsRef.current.length;
             return;
           }
+          if (reset) processAggregateStatuses(res?.sources);
+          if (aggregateAllFailed(res?.sources)) throw new Error(aggregateFirstError(res?.sources) || tr("common.loadFailed"));
           let list = res?.items || [];
           if (!list.length && targetPage > 1 && !feedVisitedRef.current.has(1)) {
             pendingFeedPage = 1;
             feedVisitedRef.current.add(1);
-            res = await api.feed(1, 30);
+            res = await api.aggregateFeed(1, 30);
             if (!isCurrent()) {
               retryAfterScopeChange = requestPinnedKey !== pinnedKeyRef.current || !itemsRef.current.length;
               return;
@@ -339,8 +347,8 @@ export default function Home({ active, bottomInset }: { active: boolean; bottomI
       firstPageOutcome = ordered.length ? "ok" : "empty";
       setItems((prev) => {
         const base = reset ? [] : prev;
-        const seen = new Set(base.map((x) => x.id));
-        return [...base, ...ordered.filter((x) => !seen.has(x.id))];
+        const seen = new Set(base.map((x) => aggregateDedupeKey(x)));
+        return [...base, ...ordered.filter((x) => !seen.has(aggregateDedupeKey(x)))];
       });
       if (reset && options?.manual && ordered.length > 0) {
         setRefreshCycle((cycle) => cycle + 1);
@@ -422,10 +430,15 @@ export default function Home({ active, bottomInset }: { active: boolean; bottomI
   }, [active, feedScope, items.length, load]);
   useEffect(() => { if (active && items.length) setFeedMounted(true); }, [active, items.length]);
 
-  const ids = useMemo(() => {
+  const visibleItems = useMemo(() => {
     const blocked = new Set(excluded.revision === revision && excluded.epoch === lineEpoch ? excluded.ids : []);
-    return items.filter(item => !blocked.has(item.id) && !blockReason(item.tags)).map(item => item.id);
+    return items.filter(item => !blocked.has(item.id) && !blockReason(item.tags));
   }, [items, excluded, revision, lineEpoch, blockReason]);
+  const ids = useMemo(() => visibleItems.map(item => item.id), [visibleItems]);
+  const videoSources = useMemo(
+    () => visibleItems.map(item => item.sourceId ? { id: item.sourceId, name: item.sourceName ?? "" } : null),
+    [visibleItems],
+  );
   const onBlocked = useCallback((id: number) => setExcluded(previous => {
     const ids = previous.revision === revision && previous.epoch === lineEpoch ? previous.ids : [];
     return ids.includes(id) ? previous : { revision, epoch: lineEpoch, ids: [...ids, id] };
@@ -475,7 +488,7 @@ export default function Home({ active, bottomInset }: { active: boolean; bottomI
           )}
           <ErrorBoundary name="home-feed" edition="standard" resetKeys={[refreshCycle, feedScope]} onReset={() => setRefreshCycle((cycle) => cycle + 1)}>
             <Suspense fallback={<div className="absolute inset-0 flex items-center justify-center"><Loader className="w-9 h-9 spinner" /></div>}>
-              <Feed key={refreshCycle} videoIds={ids} mode="home" active={active} bottomInset={bottomInset} onBlocked={onBlocked}
+              <Feed key={refreshCycle} videoIds={ids} videoSources={videoSources} mode="home" active={active} bottomInset={bottomInset} onBlocked={onBlocked}
                 onNearEnd={handleNearEnd} />
             </Suspense>
           </ErrorBoundary>

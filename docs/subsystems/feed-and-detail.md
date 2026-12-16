@@ -240,3 +240,26 @@ mock IPC，本地 ffmpeg HLS 分片，不访问上游；需要 ffmpeg，归入�
 （`pnpm test:playback --scenarios post-flicker`，CI 的 core 分片），不进 smoke。
 账号切换 fixture 会挂起第一项取消收藏请求，切换账号后再释放，并检查没有发送第二项、没有向新账号
 写入旧结果或弹出旧批次成功提示；该回归随 `pnpm test:smoke` 的 `account-sync` 套件运行。
+
+## 多源聚合（首页 / 搜索 / 分类）
+
+- 聚合读取在 Rust 侧完成（[`src-tauri/src/api/aggregate.rs`](../../src-tauri/src/api/aggregate.rs)）：
+  `api_aggregate_feed` / `api_aggregate_search` / `api_aggregate_categories` /
+  `api_aggregate_category` / `api_aggregate_tag_videos` 并发（上限 4）调用所有声明对应
+  capability 的已安装源，每源使用自己的 session token 与线路 origin、非交互模式，
+  不激活其它源；结果按排名轮转交错合并、按「规范化标题 + 集数」跨源去重（激活源优先保留），
+  每条带 `sourceId`/`sourceName`，响应带每源 `sources[]` 状态（`ok`/`error`/`failureKind`）。
+  虚拟分页：同一页码扇出到每源，`pages` 取各源最大值。
+- 分类同名合并：`api_aggregate_categories` 把各源同名分类合并为一条并携带全部
+  `(sourceId, cate)` targets，点开后 `api_aggregate_category` 对 targets 扇出。
+  manifest channels/shortcuts 仍是激活源专属；其预览条目会标注激活源来源。
+- 播放路由：聚合列表把平行数组 `videoSources` 传给 Feed；当前条目所属源与激活源不一致时，
+  先经 `activateAggregateSource` 激活该源（保留导航栈、不重挂页签，页签作用域为源集合指纹），
+  激活完成前 `allowed=false` 门控详情/播放/历史写入，杜绝串源；收藏/历史/账号随条目所属源走。
+  图文帖子详情同理先激活所属源再渲染。
+- 失效源清理（[`src/shared/lib/aggregateSources.ts`](../../src/shared/lib/aggregateSources.ts)）：
+  `failureKind=dead`（包缺失、manifest/签名无效、插件输出不可解析）或连续 3 次聚合加载
+  transient 失败（且同批至少一源成功，排除本地断网）时，先用 `source_test` 复核，
+  复核仍失败才 `source_remove` 并 toast 提示被移除的源名；收藏/历史等用户数据不删除。
+  部分失败仅 toast 提示（60 秒节流），不阻塞其余源结果；全部失败才走错误 UI。
+- TV 版（`src/tv/`）暂未接入聚合，仍为单激活源。

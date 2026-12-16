@@ -11,7 +11,7 @@ import {
 } from "../api/api";
 import { exitDocumentFullscreen, getFullscreenElement } from "../lib/fullscreen";
 import { setSiteOrigin } from "../lib/siteOrigin";
-import { applySourceCatalogChange, extractSourceChangedSnapshot, isSourceStateSnapshot, mergeSourceCatalogSnapshot, SOURCE_CATALOG_CHANGED_EVENT } from "../lib/sourceEvents";
+import { applySourceCatalogChange, extractSourceChangedSnapshot, isSourceStateSnapshot, mergeSourceCatalogSnapshot, notifySourceChanged, SOURCE_CATALOG_CHANGED_EVENT } from "../lib/sourceEvents";
 import { setActiveCoverAspectSource } from "../ui/coverFit";
 import { isStrictSecurity, setStrictSecurity as setHtmlStrictSecurity } from "../lib/securityMode";
 import {
@@ -67,6 +67,8 @@ export type FeedContext = {
   title: string;
   source: string;
   feedKind?: "video" | "post";
+  /** Aggregate lists: owning source per videoIds entry (parallel array). */
+  videoSources?: ({ id: string; name: string } | null)[];
   /** 从观看记录续播：起始集数与秒数 */
   startEp?: number;
   startTime?: number;
@@ -74,11 +76,11 @@ export type FeedContext = {
 
 export type Page =
   | FeedContext
-  | { kind: "channel"; key: string; cate: string; name: string }
+  | { kind: "channel"; key: string; cate: string; name: string; aggTargets?: { sourceId: string; cate: string }[] }
   | { kind: "ranks"; key: string }
   | { kind: "settings"; key: string; section?: "content" }
   | { kind: "posts"; key: string }
-  | { kind: "post"; key: string; id: number }
+  | { kind: "post"; key: string; id: number; sourceId?: string }
   | { kind: "topics"; key: string }
   | { kind: "topic"; key: string; slug: string; name: string }
   | { kind: "tags"; key: string }
@@ -88,12 +90,12 @@ export type Page =
   | { kind: "user"; key: string; id: number; name?: string };
 
 export type PageInput =
-  | { kind: "feed"; videoIds: number[]; index: number; title: string; source?: string; feedKind?: "video" | "post"; startEp?: number; startTime?: number }
-  | { kind: "channel"; cate: string; name: string }
+  | { kind: "feed"; videoIds: number[]; index: number; title: string; source?: string; feedKind?: "video" | "post"; startEp?: number; startTime?: number; videoSources?: ({ id: string; name: string } | null)[] }
+  | { kind: "channel"; cate: string; name: string; aggTargets?: { sourceId: string; cate: string }[] }
   | { kind: "ranks" }
   | { kind: "settings"; section?: "content" }
   | { kind: "posts" }
-  | { kind: "post"; id: number }
+  | { kind: "post"; id: number; sourceId?: string }
   | { kind: "topics" }
   | { kind: "topic"; slug: string; name: string }
   | { kind: "tags" }
@@ -499,6 +501,8 @@ type Store = {
   capabilities: ResolvedSourceCapabilities;
   accountFeatures: ResolvedAccountFeatures;
   refreshSourceState: () => void;
+  /** Aggregate playback: activate an item's owning source without clearing the navigation stack. */
+  activateAggregateSource: (id: string) => Promise<void>;
 };
 
 export type ResolvedSourceCapabilities = {
@@ -624,7 +628,7 @@ export type SearchHistoryState = Pick<
 >;
 export type SourceStateValue = Pick<
   Store,
-  "lineEpoch" | "sourceState" | "sourceStateStatus" | "activeSource" | "capabilities" | "accountFeatures" | "refreshSourceState"
+  "lineEpoch" | "sourceState" | "sourceStateStatus" | "activeSource" | "capabilities" | "accountFeatures" | "refreshSourceState" | "activateAggregateSource"
 >;
 
 const Ctx = createContext<Store>(null as unknown as Store);
@@ -970,6 +974,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshSourceState = useCallback(() => loadSourceState(false), [loadSourceState]);
 
+  const activateAggregateSource = useCallback(async (id: string) => {
+    preserveStackOnSourceChangeRef.current = true;
+    try {
+      const snapshot = await api.sourceActivate(id);
+      notifySourceChanged(snapshot);
+    } catch (error) {
+      preserveStackOnSourceChangeRef.current = false;
+      throw error;
+    }
+  }, []);
+
   useEffect(() => {
     loadSourceState(false);
     const onSourceChanged = (event: Event) => {
@@ -1065,6 +1080,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const prevSourceIdRef = useRef<string | null | undefined>(undefined);
+  const preserveStackOnSourceChangeRef = useRef(false);
   const prevSourceSigRef = useRef<string | undefined>(undefined);
   const readBootRef = useRef<() => void>(() => {});
   const activeSourceSig = activeSource
@@ -1082,7 +1098,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const idChanged = prevSourceIdRef.current !== undefined && prevSourceIdRef.current !== nextId;
     const sigChanged = prevSourceSigRef.current !== undefined && prevSourceSigRef.current !== activeSourceSig;
     if (idChanged || sigChanged) {
-      setStack((s) => {
+      if (preserveStackOnSourceChangeRef.current) {
+        preserveStackOnSourceChangeRef.current = false;
+      } else setStack((s) => {
         const kept = s.filter((p) => p.kind === "settings");
         return kept.length === s.length ? s : kept;
       });
@@ -1470,8 +1488,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const sourceStateValue = useMemo<SourceStateValue>(() => ({
-    lineEpoch, sourceState, sourceStateStatus, activeSource, capabilities, accountFeatures, refreshSourceState,
-  }), [lineEpoch, sourceState, sourceStateStatus, activeSource, capabilities, accountFeatures, refreshSourceState]);
+    lineEpoch, sourceState, sourceStateStatus, activeSource, capabilities, accountFeatures, refreshSourceState, activateAggregateSource,
+  }), [lineEpoch, sourceState, sourceStateStatus, activeSource, capabilities, accountFeatures, refreshSourceState, activateAggregateSource]);
 
   const navigationActionsValue = useMemo<NavigationActions>(() => ({
     setTab, push, openRootPage, pop,

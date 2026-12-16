@@ -36,9 +36,9 @@ const BROWSER_SEARCH_STAY_MS = 450;
 
 export default function Search({ active, wide }: { active: boolean; wide: boolean }) {
   const { push } = useNavigationActions();
-  const handleOpenPost = useCallback((id: number) => push({ kind: "post", id }), [push]);
+  const handleOpenPost = useCallback((post: Post) => push({ kind: "post", id: post.id, sourceId: post.sourceId }), [push]);
   const renderSearchPostCard = useCallback((post: Post) => (
-    <MediaCard itemId={post.id} title={post.title} cover={post.cover} coverFallbacks={post.cover_fallbacks} coverRole="post" subtitle={tr("common.views", fmt(post.hot))} onOpenId={handleOpenPost} />
+    <MediaCard itemId={post.id} title={post.title} cover={post.cover} coverFallbacks={post.cover_fallbacks} coverRole="post" subtitle={[post.sourceName, tr("common.views", fmt(post.hot))].filter(Boolean).join(" · ")} onOpen={() => handleOpenPost(post)} />
   ), [handleOpenPost]);
   const { searchHist, addSearch, removeSearch, clearSearchHist } = useSearchHistory();
   const { lineEpoch, capabilities, activeSource, sourceStateStatus } = useSourceState();
@@ -383,7 +383,7 @@ export default function Search({ active, wide }: { active: boolean; wide: boolea
             <section aria-label={tr("search.searchResults")} aria-busy={loading}>
               {result && count > 0 ? <>
                 {result.kind === "video" ? (
-                  <Masonry videos={items} scopeKey={JSON.stringify([submitted, tab, result.keyword, result.kind])} wide={wide} onOpen={(v, visible) => push({ kind: "feed", videoIds: visible.map((x) => x.id), index: visible.findIndex((x) => x.id === v.id), title: tr("common.searchWithValue", result.keyword) })} />
+                  <Masonry videos={items} scopeKey={JSON.stringify([submitted, tab, result.keyword, result.kind])} wide={wide} onOpen={(v, visible) => push({ kind: "feed", videoIds: visible.map((x) => x.id), videoSources: visible.map((x) => x.sourceId ? { id: x.sourceId, name: x.sourceName ?? "" } : null), index: visible.indexOf(v), title: tr("common.searchWithValue", result.keyword) })} />
                 ) : (
                   <FilteredContent items={posts} scopeKey={JSON.stringify([submitted, tab, result.keyword, result.kind])}>{visible => (
                     <VirtualMediaGrid

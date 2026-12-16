@@ -198,6 +198,8 @@
     "account.works": "Works",
     "account.youCanAdjustBlockedTagsIn": "{0}. You can adjust blocked tags in Content Preferences{1}.",
     "account.yourRecordsAreSafeRetryTo": "Your records are safe; retry to continue browsing.",
+    "aggregate.partialFailure": "Some sources failed to load: {0}",
+    "aggregate.sourceRemoved": "Source \"{0}\" is no longer working and was removed automatically",
     "agreement.agreeAndContinue": "Agree & Continue",
     "agreement.agreementText": "Agreement Text",
     "agreement.agreementVersion": "Agreement Version {0}",

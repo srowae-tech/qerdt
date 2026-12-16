@@ -32,6 +32,7 @@ function rememberRecentDetail(key: string, detail: Detail): void {
 
 type Args = {
   videoIds: number[];
+  videoSources?: ({ id: string; name: string } | null)[];
   mode: "home" | "context";
   kind: "video" | "post";
   activeSourceRev?: string;
@@ -53,7 +54,7 @@ type Args = {
  * previous login or line can never be published into the current one.
  */
 export function useFeedDetails({
-  videoIds, mode, kind, activeSourceRev = "", accountScope, accountGeneration = 0, lineEpoch, originEpoch = 0, filtering, revision,
+  videoIds, videoSources, mode, kind, activeSourceRev = "", accountScope, accountGeneration = 0, lineEpoch, originEpoch = 0, filtering, revision,
   blockReason, checked, tagErrors,
 }: Args) {
   const [details, setDetails] = useState<Record<number, Detail>>({});
@@ -102,16 +103,22 @@ export function useFeedDetails({
     return request;
   }, [activeSourceRev, accountScope, accountGeneration, lineEpoch]);
 
-  const effectiveVideoIds = useMemo(
-    () => mode === "context" && filtering ? videoIds.filter(id => {
+  const effectiveIndexes = useMemo(
+    () => mode === "context" && filtering ? videoIds.map((id, i) => i).filter(i => {
+      const id = videoIds[i];
       const key = `${accountScope}:${lineEpoch}:${kind}:${id}`;
       const hasTags = key in tagsByKey;
       if (!checked[key] && !hasTags) return true;
       if (tagErrors[key]) return true;
       const tags = hasTags ? tagsByKey[key] : (kind === "post" ? posts[id]?.tags : details[id]?.tags);
       return !blockReason(tags);
-    }) : videoIds,
+    }) : videoIds.map((_, i) => i),
     [mode, filtering, revision, videoIds, accountScope, lineEpoch, kind, checked, tagErrors, tagsByKey, posts, details, blockReason],
+  );
+  const effectiveVideoIds = useMemo(() => effectiveIndexes.map(i => videoIds[i]), [effectiveIndexes, videoIds]);
+  const effectiveVideoSources = useMemo(
+    () => effectiveIndexes.map(i => videoSources?.[i] ?? null),
+    [effectiveIndexes, videoSources],
   );
 
   const putDetail = useCallback((id: number, value: Detail, pinned?: ReadonlySet<number>) => {
@@ -146,5 +153,6 @@ export function useFeedDetails({
     tagsByKey,
     requestDetail,
     effectiveVideoIds,
+    effectiveVideoSources,
   };
 }

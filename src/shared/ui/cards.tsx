@@ -162,12 +162,12 @@ export const WaterfallCard = memo(function WaterfallCard({ v, onOpen, onOpenVide
   return <MediaCard title={v.title} cover={v.cover} coverFallbacks={v.cover_fallbacks} onOpen={handleOpen} priority={priority} score={v.score}
     cornerBadges={videoCornerBadges(v, locale)}
     episode={v.is_finished ? completedEpisodeLabel(v) : tr("account.updatedToEp", v.episode_count)}
-    subtitle={v.tags?.slice(0, 2).join(" · ") || v.author?.name || ""}
+    subtitle={[v.sourceName, v.tags?.slice(0, 2).join(" · ") || v.author?.name || ""].filter(Boolean).join(" · ")}
     progress={fmt(v.hot)}
     progressLabel={tr("shared.plays", fmt(v.hot))} />;
 });
 
-const getVideoCardKey = (v: VideoCard) => v.id;
+const getVideoCardKey = (v: VideoCard) => v.sourceId ? `${v.sourceId}:${v.id}` : v.id;
 
 const MasonryGrid = memo(function MasonryGrid({ visible, onOpen, wide, scopeKey }: {
   visible: VideoCard[]; onOpen: (v: VideoCard, visible: VideoCard[]) => void; wide: boolean; scopeKey?: string | number;
@@ -220,7 +220,7 @@ export const RowCard = memo(function RowCard({ v, onOpen, onOpenVideo, priority 
     episode={v.is_finished ? completedEpisodeLabel(v) : tr("account.updatedToEp", v.episode_count)}
     progress={views}
     progressLabel={tr("shared.plays", views)}
-    subtitle={v.tags?.slice(0, 2).join(" · ") || v.author?.name || ""} />
+    subtitle={[v.sourceName, v.tags?.slice(0, 2).join(" · ") || v.author?.name || ""].filter(Boolean).join(" · ")} />
   </div>;
 });
 
