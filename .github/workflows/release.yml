@@ -459,7 +459,7 @@ jobs:
   ios:
     name: iOS (unsigned ipa)
     needs: [preflight]
-    runs-on: xcode-27
+    runs-on: macos-latest
     timeout-minutes: 60
     if: >-
       github.event_name != 'workflow_dispatch' ||

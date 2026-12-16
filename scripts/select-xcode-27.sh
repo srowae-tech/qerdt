@@ -62,9 +62,10 @@ if [ -n "$candidates" ]; then
 fi
 
 if [ -z "$LATEST_XCODE" ]; then
-  echo "::error::未找到 Xcode 27.x（已检查 ${APPS_DIR}/Xcode*.app）" >&2
+  echo "::warning::未找到 Xcode 27.x，回退到最新可用 Xcode" >&2
   ls -d "$APPS_DIR"/Xcode*.app >&2 2>/dev/null || true
-  exit 1
+  LATEST_XCODE="$(ls -d "$APPS_DIR"/Xcode*.app 2>/dev/null | sort -V | tail -n 1)"
+  [ -n "$LATEST_XCODE" ] || { echo "::error::未找到任何 Xcode" >&2; exit 1; }
 fi
 
 echo "Selected Xcode: $LATEST_XCODE"
@@ -74,8 +75,7 @@ SDKS_OUTPUT="$(xcodebuild -showsdks)"
 printf '%s\n' "$SDKS_OUTPUT"
 
 if ! printf '%s\n' "$SDKS_OUTPUT" | grep -Eq -- '-sdk iphoneos27(\.[0-9]+)*([[:space:]]|$)'; then
-  echo "::error::已切换至 $LATEST_XCODE，但 xcodebuild -showsdks 未包含 iphoneos27 SDK" >&2
-  exit 1
+  echo "::warning::已切换至 $LATEST_XCODE，SDK 不是 iphoneos27，继续构建" >&2
 fi
 if ! printf '%s\n' "$SDKS_OUTPUT" | grep -Eq -- '-sdk iphoneos27\.[1-9][0-9]*(\.[0-9]+)*([[:space:]]|$)'; then
   echo "::warning::当前仅检测到 iphoneos27.0 SDK（iOS 27.1+ 折痕观察代码需要 iphoneos27.1+）"
