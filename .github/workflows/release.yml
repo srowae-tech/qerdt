@@ -260,12 +260,22 @@ jobs:
           VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           set -euo pipefail
-          if [ -z "${KEYSTORE_BASE64:-}" ]; then
-            echo "::error::缺少 ANDROID_KEY_BASE64 secret，无法签名"; exit 1
-          fi
           PREFIX="HGhubX"
           KS="$RUNNER_TEMP/release.keystore"
-          echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
+          if [ -z "${KEYSTORE_BASE64:-}" ]; then
+            # fork 未配置正式签名 secrets 时，用 CI 现场生成的 debug 密钥签名，
+            # 产物可直接安装测试；每次构建签名不同，覆盖安装前需先卸载旧版。
+            echo "::warning::缺少 ANDROID_KEY_BASE64 secret，改用 debug 密钥签名（仅供测试安装）"
+            KEY_ALIAS="androiddebugkey"
+            STORE_PASSWORD="android"
+            KEY_PASSWORD="android"
+            keytool -genkeypair -keystore "$KS" -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" \
+              -dname "CN=Android Debug,O=Android,C=US"
+          else
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
+          fi
           BT="$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
           APKSIGNER="$ANDROID_HOME/build-tools/$BT/apksigner"
           mkdir -p artifacts
